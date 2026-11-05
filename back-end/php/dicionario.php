@@ -61,7 +61,8 @@ function baixarArquivo(string $url): string
 
 
 /**
- * Cria o dicionário e registra suas colunas.
+ * Cria o dicionário, registra suas colunas e cadastra
+ * uma regra de tipo associada a cada coluna.
  */
 function criarDicionario(
     $conn,
@@ -329,7 +330,8 @@ function criarDicionario(
             );
         }
 
-        $nomes_campos_api = [];
+        // Guardar o nome (id) e o tipo de cada campo retornado pela API.
+        $campos_dicionario_api = [];
 
         foreach ($campos_api as $campo) {
 
@@ -343,11 +345,24 @@ function criarDicionario(
                 );
             }
 
-            // Preservar o nome original retornado pela API.
-            $nomes_campos_api[] = $campo['id'];
+            if (
+                !isset($campo['type']) ||
+                !is_string($campo['type']) ||
+                trim($campo['type']) === ''
+            ) {
+                throw new Exception(
+                    'A API do CKAN retornou o campo "' .
+                    $campo['id'] . '" sem um tipo válido.'
+                );
+            }
+
+            $campos_dicionario_api[] = [
+                'nome' => $campo['id'],
+                'tipo' => trim($campo['type'])
+            ];
         }
 
-        if (count($nomes_campos_api) === 0) {
+        if (count($campos_dicionario_api) === 0) {
             throw new Exception(
                 'Nenhum campo foi retornado pela API do CKAN.'
             );
@@ -391,10 +406,10 @@ function criarDicionario(
 
 
         // 8. Verificar se os campos correspondem em quantidade
-        if (count($nomes_campos_api) !== count($nomes_colunas_sql)) {
+        if (count($campos_dicionario_api) !== count($nomes_colunas_sql)) {
             throw new Exception(
                 'A quantidade de campos retornados pela API do CKAN (' .
-                count($nomes_campos_api) .
+                count($campos_dicionario_api) .
                 ') é diferente da quantidade de colunas da tabela em ' .
                 $schema_dados . ' (' .
                 count($nomes_colunas_sql) .
@@ -403,13 +418,14 @@ function criarDicionario(
         }
 
 
-        // 9. Associar os nomes da API aos nomes SQL pela posição
+        // 9. Associar os nomes e tipos da API aos nomes SQL pela posição
         $colunas_dicionario = [];
 
-        foreach ($nomes_campos_api as $indice => $nome_api) {
+        foreach ($campos_dicionario_api as $indice => $campo_api) {
 
             $colunas_dicionario[] = [
-                'nome' => $nome_api,
+                'nome' => $campo_api['nome'],
+                'tipo' => $campo_api['tipo'],
                 'descricao' => '...',
                 'nome_sql' => $nomes_colunas_sql[$indice]
             ];
@@ -466,19 +482,38 @@ function criarDicionario(
         $id_tabela = $tabela['id_tabela'];
 
 
-        // 12. Inserir as colunas do dicionário
-        $sql = "
+        // 12. Inserir as colunas e obter o ID de cada uma
+        $sql_coluna = "
             INSERT INTO {$schema_dicionario}.colunas
                 (nome, descricao, nome_sql, id_tabela)
             VALUES
                 ($1, $2, $3, $4)
+            RETURNING id_coluna
+        ";
+
+        // SQL para cadastrar uma regra vinculada à coluna.
+        $sql_regra = "
+            INSERT INTO {$schema_dicionario}.regras
+                (nome)
+            VALUES
+                ($1)
+            RETURNING id_regra
+        ";
+
+        // SQL para associar a regra à coluna.
+        $sql_regra_coluna = "
+            INSERT INTO {$schema_dicionario}.regras_colunas
+                (id_regra, id_coluna)
+            VALUES
+                ($1, $2)
         ";
 
         foreach ($colunas_dicionario as $coluna) {
 
+            // 12.1. Inserir a coluna e recuperar seu ID
             $resultado = pg_query_params(
                 $conn,
-                $sql,
+                $sql_coluna,
                 [
                     $coluna['nome'],
                     $coluna['descricao'],
@@ -490,6 +525,76 @@ function criarDicionario(
             if ($resultado === false) {
                 throw new Exception(
                     'Erro ao inserir a coluna "' .
+                    $coluna['nome'] . '": ' .
+                    pg_last_error($conn)
+                );
+            }
+
+            $registro_coluna = pg_fetch_assoc($resultado);
+
+            if (
+                !$registro_coluna ||
+                !isset($registro_coluna['id_coluna'])
+            ) {
+                throw new Exception(
+                    'Não foi possível obter o ID da coluna "' .
+                    $coluna['nome'] . '".'
+                );
+            }
+
+            $id_coluna = $registro_coluna['id_coluna'];
+
+
+            // 12.2. Montar o nome da regra com o tipo retornado pelo CKAN
+            $nome_regra = 'O tipo da coluna ' .
+                $coluna['nome'] .
+                ' deve ser ' .
+                $coluna['tipo'];
+
+
+            // 12.3. Inserir a regra e recuperar seu ID
+            $resultado = pg_query_params(
+                $conn,
+                $sql_regra,
+                [$nome_regra]
+            );
+
+            if ($resultado === false) {
+                throw new Exception(
+                    'Erro ao inserir a regra da coluna "' .
+                    $coluna['nome'] . '": ' .
+                    pg_last_error($conn)
+                );
+            }
+
+            $registro_regra = pg_fetch_assoc($resultado);
+
+            if (
+                !$registro_regra ||
+                !isset($registro_regra['id_regra'])
+            ) {
+                throw new Exception(
+                    'Não foi possível obter o ID da regra da coluna "' .
+                    $coluna['nome'] . '".'
+                );
+            }
+
+            $id_regra = $registro_regra['id_regra'];
+
+
+            // 12.4. Associar a regra à coluna correspondente
+            $resultado = pg_query_params(
+                $conn,
+                $sql_regra_coluna,
+                [
+                    $id_regra,
+                    $id_coluna
+                ]
+            );
+
+            if ($resultado === false) {
+                throw new Exception(
+                    'Erro ao associar a regra à coluna "' .
                     $coluna['nome'] . '": ' .
                     pg_last_error($conn)
                 );
@@ -519,7 +624,8 @@ function criarDicionario(
             'resource_utilizado' => $resource_mais_recente['nome'],
             'resource_id' => $resource_id,
             'ano_resource' => $maior_ano,
-            'quantidade_colunas' => count($colunas_dicionario)
+            'quantidade_colunas' => count($colunas_dicionario),
+            'quantidade_regras' => count($colunas_dicionario)
         ], JSON_UNESCAPED_UNICODE);
 
     } catch (Throwable $e) {
