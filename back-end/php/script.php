@@ -1,3 +1,4 @@
+
 <?php
 
 // faz o php mostrar erros nas respostas caso haja algum erro
@@ -16,9 +17,9 @@ header('Content-Type: application/json');
 // coleta e guarda os valores enviados pelo js
 extract($_POST);
 
-//chama a função que o js mandar
+// chama a função que o js mandar
 switch ($acao) {
-    
+
     case 'listarBases':
         listarBases($conn, $schema);
         break;
@@ -67,7 +68,7 @@ function listarBases($conn, $schema) {
     $resultado = pg_query($conn, $sql);
 
     // verifica se a consulta deu certo
-    if(!$resultado){
+    if (!$resultado) {
         echo json_encode([
             "erro" => "Erro ao buscar as bases.",
             "detalhes" => pg_last_error($conn)
@@ -87,6 +88,7 @@ function listarBases($conn, $schema) {
 
 // função que vai buscar os dados da base para preencher o formulário
 function buscarDados($conn, $schema) {
+
     // guarda as variáveis do post dentro da função
     extract($_POST);
 
@@ -104,11 +106,11 @@ function buscarDados($conn, $schema) {
         WHERE id_base = $1
     ";
 
-    // executa a consulta e salva o resultado
+    // executa o script com os dados que o js mandou
     $resultado = pg_query_params($conn, $sql, [$id_base]);
 
     // verifica se a consulta deu certo
-    if(!$resultado){
+    if (!$resultado) {
         echo json_encode([
             "erro" => "Erro ao buscar a base.",
             "detalhes" => pg_last_error($conn)
@@ -120,12 +122,13 @@ function buscarDados($conn, $schema) {
     // transforma em array associativo
     $base = pg_fetch_assoc($resultado);
 
-
     // salva a consulta das fontes
     $sql = "
         SELECT
             package_id,
-            resource_id
+            resource_id,
+            delimitador,
+            etiqueta
         FROM $schema.fontes
         WHERE id_base = $1
     ";
@@ -134,7 +137,7 @@ function buscarDados($conn, $schema) {
     $resultado_fontes = pg_query_params($conn, $sql, [$id_base]);
 
     // verifica se deu certo
-    if(!$resultado_fontes){
+    if (!$resultado_fontes) {
         echo json_encode([
             "erro" => "Erro ao buscar as fontes.",
             "detalhes" => pg_last_error($conn)
@@ -143,9 +146,18 @@ function buscarDados($conn, $schema) {
         return;
     }
 
-    // transforma em array tbm mas pega todas as linhas
+    // transforma em array, pegando todas as linhas
     $fontes = pg_fetch_all($resultado_fontes);
 
+    // evita problemas quando a base ainda não possui fontes
+    if ($fontes === false) {
+        $fontes = [];
+    }
+
+    // recupera o delimitador da primeira fonte para preencher o formulário
+    $base['delimitador'] = !empty($fontes)
+        ? $fontes[0]['delimitador']
+        : '';
 
     // devolve pro js
     echo json_encode([
@@ -156,7 +168,8 @@ function buscarDados($conn, $schema) {
 }
 
 // função que vai listar os packages
-function listarPackages(){
+function listarPackages() {
+
     // guarda as variáveis do post dentro da função
     extract($_POST);
 
@@ -167,7 +180,7 @@ function listarPackages(){
     $resultado = requisicaoCKAN($api);
 
     // verifica o resultado da requisição
-    if(!$resultado){
+    if (!$resultado) {
         return;
     }
 
@@ -175,7 +188,8 @@ function listarPackages(){
     echo json_encode($resultado);
 }
 
-function packageShow(){
+function packageShow() {
+
     // guarda as variáveis do post dentro da função
     extract($_POST);
 
@@ -186,7 +200,7 @@ function packageShow(){
     $resultado = requisicaoCKAN($api);
 
     // verifica o resultado da requisição
-    if(!$resultado){
+    if (!$resultado) {
         return;
     }
 
@@ -195,7 +209,8 @@ function packageShow(){
 }
 
 // função que faz a requisição ckan
-function requisicaoCKAN(string $url){
+function requisicaoCKAN(string $url) {
+
     // inicia a requisição
     $ch = curl_init($url);
 
@@ -210,10 +225,11 @@ function requisicaoCKAN(string $url){
     $json = curl_exec($ch);
 
     // verifica se houve erro na requisição
-    if(curl_errno($ch)){
+    if (curl_errno($ch)) {
         echo json_encode([
             "erro" => curl_error($ch)
         ]);
+
         curl_close($ch);
         return null;
     }
@@ -226,11 +242,12 @@ function requisicaoCKAN(string $url){
 }
 
 function criarBasesFontes($conn, $schema) {
+
     // guarda as variáveis do post dentro da função
     extract($_POST);
 
-    // verifica se php recebeu os dados (ver se realmente precisa)
-    if(empty($dados)){
+    // verifica se php recebeu os dados
+    if (empty($dados)) {
         echo json_encode([
             "erro" => "Dados não enviados."
         ]);
@@ -241,14 +258,14 @@ function criarBasesFontes($conn, $schema) {
     $dados = json_decode($dados, true);
 
     // verifica se o php conseguiu converter os dados do js
-    if(!$dados){
+    if (!$dados) {
         echo json_encode([
             "erro" => "Erro ao interpretar os dados."
         ]);
         return;
     }
 
-    // Inicia a transação
+    // inicia a transação
     pg_query($conn, "BEGIN");
 
     // cria o script de inserir a base e pegar o id_base gerado
@@ -294,18 +311,21 @@ function criarBasesFontes($conn, $schema) {
         $dados['fonte_api']
     ]);
 
+    // verifica se o insert funcionou
+    if (!$resultado) {
+        pg_query($conn, "ROLLBACK");
+
+        echo json_encode([
+            "success" => false,
+            "mensagem" => "Não foi possível criar a base. Ocorreu um erro ao salvar os dados.",
+            "detalhes" => pg_last_error($conn)
+        ]);
+
+        return;
+    }
+
     // guarda o id_base
     $id_base = pg_fetch_result($resultado, 0, 'id_base');
-
-    // verifica se o insert funcionou
-    if(!$resultado){
-        pg_query($conn, "ROLLBACK");
-        echo json_encode([
-            "success" => "false",
-            "mensagem" => "Não foi possível criar a base. Ocorreu um erro ao salvar os dados"
-        ]);
-        return;
-    };
 
     // monta o script para inserir as fontes
     $sql_fonte = "
@@ -317,6 +337,7 @@ function criarBasesFontes($conn, $schema) {
             ultima_atualizacao,
             package_id,
             delimitador,
+            etiqueta,
             id_base
         )
         VALUES
@@ -327,35 +348,45 @@ function criarBasesFontes($conn, $schema) {
             $4,
             $5,
             $6,
-            $7
+            $7,
+            $8
         )
     ";
 
     // executa o insert da fonte com cada resource selecionado
-    foreach($dados['resources'] as $resource){
+    foreach ($dados['resources'] as $resource) {
+
+        // recupera a etiqueta ou utiliza NULL caso esteja vazia
+        $etiqueta = !empty($resource['etiqueta'])
+            ? $resource['etiqueta']
+            : null;
+
         $resultado = pg_query_params($conn, $sql_fonte, [
             $resource['resource_id'],
             $resource['url'],
             $resource['nome'],
             $resource['ultima_atualizacao'],
             $resource['package_id'],
-            $resource['delimitador'],
+            $dados['delimitador'],
+            $etiqueta,
             $id_base
         ]);
 
         // verifica se algum insert de resource falhou
-        if(!$resultado){
+        if (!$resultado) {
             pg_query($conn, "ROLLBACK");
+
             echo json_encode([
                 "erro" => "Erro ao inserir um resource.",
                 "resource_id" => $resource['resource_id'],
                 "detalhes" => pg_last_error($conn)
             ]);
+
             return;
         }
     }
 
-    // Confirma todas as inserções
+    // confirma todas as inserções
     pg_query($conn, "COMMIT");
 
     echo json_encode([
@@ -366,14 +397,12 @@ function criarBasesFontes($conn, $schema) {
 
 // função que atualiza a base e as fontes
 function atualizarBaseFontes($conn, $schema) {
-    //inicia transação
-    pg_query($conn, "BEGIN");
 
-    // extrai as variaveis do post
+    // extrai as variáveis do post
     extract($_POST);
 
     // verifica se tem os dados
-    if(empty($dados)){
+    if (empty($dados)) {
         echo json_encode([
             "erro" => "Dados não enviados."
         ]);
@@ -383,6 +412,18 @@ function atualizarBaseFontes($conn, $schema) {
 
     // transforma json do js em array associativo
     $dados = json_decode($dados, true);
+
+    // verifica se o php conseguiu converter os dados
+    if (!$dados) {
+        echo json_encode([
+            "erro" => "Erro ao interpretar os dados."
+        ]);
+
+        return;
+    }
+
+    // inicia transação
+    pg_query($conn, "BEGIN");
 
     // salva a consulta a ser feita
     $sql = "
@@ -397,8 +438,9 @@ function atualizarBaseFontes($conn, $schema) {
     $resultado_fontes = pg_query_params($conn, $sql, [$id_base]);
 
     // verifica se deu certo
-    if(!$resultado_fontes){
+    if (!$resultado_fontes) {
         pg_query($conn, "ROLLBACK");
+
         echo json_encode([
             "erro" => "Erro ao buscar as fontes atuais.",
             "detalhes" => pg_last_error($conn)
@@ -410,43 +452,96 @@ function atualizarBaseFontes($conn, $schema) {
     // transforma em array
     $fontes_atuais = pg_fetch_all($resultado_fontes);
 
+    // evita problemas quando a base ainda não possui fontes
+    if ($fontes_atuais === false) {
+        $fontes_atuais = [];
+    }
+
     // salva o insert
     $sql_fonte = "
         INSERT INTO $schema.fontes
-        (resource_id, url, nome, ultima_atualizacao, package_id, delimitador, id_base)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        (
+            resource_id,
+            url,
+            nome,
+            ultima_atualizacao,
+            package_id,
+            delimitador,
+            etiqueta,
+            id_base
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     ";
 
-    // executa o insert se algum resource marcado não estiver na base
-    foreach($dados['resources'] as $resource){
+    // salva o update da etiqueta
+    $sql_etiqueta = "
+        UPDATE $schema.fontes
+        SET etiqueta = $1
+        WHERE id_base = $2
+            AND package_id = $3
+            AND resource_id = $4
+    ";
+
+    // executa o insert ou update para cada resource selecionado
+    foreach ($dados['resources'] as $resource) {
+
+        // recupera a etiqueta ou utiliza NULL caso esteja vazia
+        $etiqueta = !empty($resource['etiqueta'])
+            ? $resource['etiqueta']
+            : null;
+
         $existe = false;
 
-        foreach($fontes_atuais as $fonte){
-            if(
+        foreach ($fontes_atuais as $fonte) {
+            if (
                 $fonte['package_id'] === $resource['package_id'] &&
                 $fonte['resource_id'] === $resource['resource_id']
-            ){
+            ) {
                 $existe = true;
                 break;
             }
         }
 
-        if(!$existe){
+        if (!$existe) {
+
+            // insere um resource que ainda não está na base
             $resultado = pg_query_params($conn, $sql_fonte, [
                 $resource['resource_id'],
                 $resource['url'],
                 $resource['nome'],
                 $resource['ultima_atualizacao'],
                 $resource['package_id'],
-                $resource['delimitador'],
+                $dados['delimitador'],
+                $etiqueta,
                 $id_base
             ]);
 
-            if(!$resultado){
+            if (!$resultado) {
                 pg_query($conn, "ROLLBACK");
 
                 echo json_encode([
                     "erro" => "Erro ao inserir a fonte.",
+                    "detalhes" => pg_last_error($conn)
+                ]);
+
+                return;
+            }
+
+        } else {
+
+            // atualiza a etiqueta de um resource que já existe na base
+            $resultado = pg_query_params($conn, $sql_etiqueta, [
+                $etiqueta,
+                $id_base,
+                $resource['package_id'],
+                $resource['resource_id']
+            ]);
+
+            if (!$resultado) {
+                pg_query($conn, "ROLLBACK");
+
+                echo json_encode([
+                    "erro" => "Erro ao atualizar a etiqueta da fonte.",
                     "detalhes" => pg_last_error($conn)
                 ]);
 
@@ -464,31 +559,32 @@ function atualizarBaseFontes($conn, $schema) {
     ";
 
     // executa o delete se algum resource da base estiver desmarcado
-    foreach($fontes_atuais as $fonte){
+    foreach ($fontes_atuais as $fonte) {
 
         $continua_selecionada = false;
 
-        foreach($dados['resources'] as $resource){
-            if(
+        foreach ($dados['resources'] as $resource) {
+            if (
                 $fonte['package_id'] == $resource['package_id'] &&
                 $fonte['resource_id'] == $resource['resource_id']
-            ){
+            ) {
                 $continua_selecionada = true;
                 break;
             }
         }
 
-        if(
+        if (
             !$continua_selecionada &&
             in_array($fonte['package_id'], $dados['packages_abertos'])
-        ){
+        ) {
+
             $resultado = pg_query_params($conn, $sql_delete, [
                 $id_base,
                 $fonte['package_id'],
                 $fonte['resource_id']
             ]);
 
-            if(!$resultado){
+            if (!$resultado) {
                 pg_query($conn, "ROLLBACK");
 
                 echo json_encode([
@@ -501,10 +597,24 @@ function atualizarBaseFontes($conn, $schema) {
         }
     }
 
-    // verifica se deu certo
-    if(!$dados){
+    // atualiza o delimitador de todas as fontes da base
+    $sql_delimitador = "
+        UPDATE $schema.fontes
+        SET delimitador = $1
+        WHERE id_base = $2
+    ";
+
+    $resultado = pg_query_params($conn, $sql_delimitador, [
+        $dados['delimitador'],
+        $id_base
+    ]);
+
+    if (!$resultado) {
+        pg_query($conn, "ROLLBACK");
+
         echo json_encode([
-            "erro" => "Erro ao interpretar os dados."
+            "erro" => "Erro ao atualizar o delimitador das fontes.",
+            "detalhes" => pg_last_error($conn)
         ]);
 
         return;
@@ -535,7 +645,7 @@ function atualizarBaseFontes($conn, $schema) {
     ]);
 
     // verifica se deu certo
-    if(!$resultado){
+    if (!$resultado) {
         pg_query($conn, "ROLLBACK");
 
         echo json_encode([
@@ -552,7 +662,7 @@ function atualizarBaseFontes($conn, $schema) {
     // feedback
     echo json_encode([
         "success" => true,
-        "mensagem" => "Base atualizada com sucesso."
+        "mensagem" => "Base e fontes atualizadas com sucesso."
     ]);
 }
 

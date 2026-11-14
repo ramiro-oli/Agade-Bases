@@ -1,11 +1,14 @@
+
 console.log("Olá Agadê!");
 
 // pegar o id da base selecionada, cria variavel para receber as fontes e troca o botão
 const parametros = new URLSearchParams(window.location.search);
 const id_base = parametros.get("id_base");
+
 if (id_base) {
     $("#submit").text("Atualizar base e fontes");
 }
+
 let fontes_base = [];
 
 // apenas caso estivermos editando uma base
@@ -25,7 +28,9 @@ if (id_base) {
             $("#tabela_destino").val(resposta.base.tabela_destino);
             $("#fonte").val(resposta.base.fonte);
             $("#fonte_link").val(resposta.base.fonte_link);
+            $("#delimitador").val(resposta.base.delimitador);
             $("#fonte_api").val(resposta.base.fonte_api);
+
             // guarda os packages e os resources de cada fonte para usar depois
             fontes_base = resposta.fontes;
         },
@@ -73,6 +78,7 @@ function carregarPackages() {
         function(resposta) {
             // guarda o resultado da requisição ckan
             packages_carregados = resposta.result;
+
             // monta os accordion com o resultado e mostra a caixa de busca
             montarAccordion(resposta.result, url);
             busca_package.show();
@@ -89,7 +95,6 @@ function carregarPackages() {
             "<p>Erro ao carregar os packages.</p>"
         );
     });
-
 }
 
 function montarAccordion(package_ids, url) {
@@ -134,7 +139,9 @@ function montarAccordion(package_ids, url) {
             if (ui.newHeader.length) {
                 const package_id =
                     ui.newHeader.data("id");
+
                 console.log("Package aberto:", package_id);
+
                 // chama a função que carrega os resources
                 carregarResources(
                     package_id,
@@ -163,12 +170,13 @@ function carregarResources(package_id, painel, url) {
             id: package_id
         },
 
-        // recebe a resposta e verifica se deu certo (ver se da pra tirar isso dps)
+        // recebe a resposta e verifica se deu certo
         function(resposta) {
             if (!resposta.success) {
                 painel.html(
                     "<p>Erro ao carregar os resources.</p>"
                 );
+
                 console.log(resposta.error);
                 return;
             }
@@ -176,7 +184,8 @@ function carregarResources(package_id, painel, url) {
             // guarda a resposta da requisição
             const pkg = resposta.result;
 
-            // adiciona o id do package que o usuário abriu (serve para verificar depois quando deletar)
+            // adiciona o id do package que o usuário abriu
+            // (serve para verificar depois quando deletar)
             packages_abertos.push(pkg.id);
 
             // remove a mensagem de carregando os resources
@@ -195,7 +204,7 @@ function carregarResources(package_id, painel, url) {
                 </button>
             `);
 
-            // cria a lista em que os resources serão adiconados
+            // cria a lista em que os resources serão adicionados
             const lista = $("<ul></ul>");
 
             // para cada resource:
@@ -204,14 +213,22 @@ function carregarResources(package_id, painel, url) {
                 const formato = (resource.format || "").toLowerCase();
                 const isJson = formato === "json";
 
-                // verifica se os resources carregados já estão na base para poder marcar
-                const ja_selecionado = fontes_base.some(function(fonte) {
+                // procura se o resource já está cadastrado na base
+                const fonte_existente = fontes_base.find(function(fonte) {
                     return fonte.package_id === resource.package_id &&
                         fonte.resource_id === resource.id;
                 });
 
-                // cria um item de lista para cada metadado carregado e mostra apenas a caixa seletora e o titulo do resource
-                lista.append(`
+                // verifica se o resource já está na base para poder marcá-lo
+                const ja_selecionado = Boolean(fonte_existente);
+
+                // recupera a etiqueta cadastrada, caso exista
+                const etiqueta_existente = fonte_existente
+                    ? fonte_existente.etiqueta || ""
+                    : "";
+
+                // cria o item de lista para o resource
+                const item = $(`
                     <li>
                         <input
                             type="checkbox"
@@ -221,12 +238,16 @@ function carregarResources(package_id, painel, url) {
                             data-url="${resource.url}"
                             data-nome="${resource.name}"
                             data-ultima-atualizacao="${resource.last_modified}"
-                            data-delimitador=";"
                             ${ja_selecionado ? "checked" : ""}>
 
                         <span>
                             ${resource.name} (${resource.format})
                         </span>
+
+                        <input
+                            type="text"
+                            class="etiqueta-resource"
+                            placeholder="Observação sobre esta fonte">
 
                         ${isJson ? `
                             <label>
@@ -242,6 +263,12 @@ function carregarResources(package_id, painel, url) {
                         ` : ""}
                     </li>
                 `);
+
+                // preenche o campo com a etiqueta já cadastrada
+                item.find(".etiqueta-resource").val(etiqueta_existente);
+
+                // adiciona o item à lista
+                lista.append(item);
             });
 
             // adiciona o botão e os resources na página
@@ -255,6 +282,7 @@ function carregarResources(package_id, painel, url) {
             function atualizarBotao() {
                 const checkboxes =
                     painel.find("input[type=checkbox]");
+
                 const todosMarcados =
                     checkboxes.length > 0 &&
                     checkboxes.length ===
@@ -361,6 +389,7 @@ function carregarResources(package_id, painel, url) {
     ).fail(function(xhr, status, error) {
         console.log("Erro ao carregar resources");
         console.log(error);
+
         painel.html(
             "<p>Erro ao carregar resources.</p>"
         );
@@ -392,15 +421,25 @@ $("#formulario").on("submit", function(event) {
         tabela_destino: $("#tabela_destino").val(),
         fonte: $("#fonte").val(),
         fonte_link: $("#fonte_link").val(),
+        delimitador: $("#delimitador").val(),
         fonte_api: $("#fonte_api").val(),
         resources: [],
+
         // coloca a lista de packages que o usuário abriu no dicionário que vai para o php
         packages_abertos: packages_abertos
     };
 
-    // para cada resource selecionado, pegar os dados necessários e adicionar na lista resources em "dados"
+    // para cada resource selecionado, pegar os dados necessários
+    // e adicionar na lista resources em "dados"
     $("#lista-package-resource input[name='resources[]']:checked").each(function() {
         const checkbox = $(this);
+
+        // recupera a etiqueta do campo que está no mesmo <li> do checkbox
+        const etiqueta = checkbox
+            .closest("li")
+            .find(".etiqueta-resource")
+            .val()
+            .trim();
 
         dados.resources.push({
             resource_id: checkbox.val(),
@@ -408,15 +447,19 @@ $("#formulario").on("submit", function(event) {
             url: checkbox.data("url"),
             nome: checkbox.data("nome"),
             ultima_atualizacao: checkbox.data("ultima-atualizacao").substring(0, 10),
-            delimitador: checkbox.data("delimitador")
+            delimitador: $("#delimitador").val(),
+
+            // envia null caso a etiqueta esteja vazia
+            etiqueta: etiqueta === "" ? null : etiqueta
         });
     });
 
     // define que a ação padrão é add nova base e troca caso seja atualizar
     let acao = "criarBasesFontes";
+
     if (id_base) {
         acao = "atualizarBaseFontes";
-    };
+    }
 
     $.post(
         // envia para o php a ação que deve ser feita e os dados a serem utilizados
