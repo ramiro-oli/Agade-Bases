@@ -11,18 +11,50 @@ function carregarBases() {
         function(resposta) {
             // salva o local onde as bases devem ser adicionadas
             const lista_bases = $("#lista-bases");
+
+            // limpa a lista antes de adicionar as bases
+            lista_bases.empty();
+
             // para cada base executa isso
             resposta.bases.forEach(function(base) {
-                // salva o item e a estrutura a ser adicionada
-                const linha = $(`
-                    <tr>
-                        <td>
-                            <a href="formulario.html?id_base=${base.id_base}">${base.nome}<a>
-                        </td>
-                    </tr>
-                `);
-                // adiciona na lista
-                lista_bases.append(linha);
+
+                // verifica se a base possui dicionário
+                if (base.possui_dicionario) {
+
+                    // base com dicionário
+                    const linha = $(`
+                        <tr>
+                            <td>
+                                <a href="formulario.html?id_base=${base.id_base}">
+                                    ${base.nome}
+                                </a>
+                            </td>
+
+                            <td>
+                                <a href="dicionario.html?id_base=${base.id_base}">
+                                    Editar dicionário
+                                </a>
+                            </td>
+                        </tr>
+                    `);
+
+                    lista_bases.append(linha);
+
+                } else {
+
+                    // base sem dicionário: ocupa as duas colunas
+                    const linha = $(`
+                        <tr>
+                            <td colspan="2">
+                                <a href="formulario.html?id_base=${base.id_base}">
+                                    ${base.nome}
+                                </a>
+                            </td>
+                        </tr>
+                    `);
+
+                    lista_bases.append(linha);
+                }
             });
 
         },

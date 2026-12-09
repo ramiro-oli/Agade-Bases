@@ -1,4 +1,3 @@
-
 <?php
 
 // faz o php mostrar erros nas respostas caso haja algum erro
@@ -55,13 +54,18 @@ switch ($acao) {
 // função que vai listar as bases
 function listarBases($conn, $schema) {
 
-    // salva a consulta para encontrar as bases
+    // consulta as bases e verifica se possuem dicionário
     $sql = "
         SELECT
-            id_base,
-            nome
-        FROM $schema.bases
-        ORDER BY nome
+            b.id_base,
+            b.nome,
+            EXISTS (
+                SELECT 1
+                FROM ramon.tabelas t
+                WHERE t.id_base = b.id_base
+            ) AS possui_dicionario
+        FROM $schema.bases b
+        ORDER BY b.nome
     ";
 
     // executa a consulta e guarda os resultados
@@ -73,11 +77,25 @@ function listarBases($conn, $schema) {
             "erro" => "Erro ao buscar as bases.",
             "detalhes" => pg_last_error($conn)
         ]);
+
         return;
     }
 
     // transforma os registros em uma array
     $bases = pg_fetch_all($resultado);
+
+    // evita problemas quando não existem bases cadastradas
+    if ($bases === false) {
+        $bases = [];
+    }
+
+    // converte o valor retornado pelo PostgreSQL em booleano
+    foreach ($bases as &$base) {
+        $base['possui_dicionario'] =
+            ($base['possui_dicionario'] === 't');
+    }
+
+    unset($base);
 
     // devolve para o js
     echo json_encode([
@@ -251,6 +269,7 @@ function criarBasesFontes($conn, $schema) {
         echo json_encode([
             "erro" => "Dados não enviados."
         ]);
+
         return;
     }
 
@@ -262,6 +281,7 @@ function criarBasesFontes($conn, $schema) {
         echo json_encode([
             "erro" => "Erro ao interpretar os dados."
         ]);
+
         return;
     }
 

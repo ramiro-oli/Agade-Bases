@@ -82,3 +82,10 @@ a {
     width: 173px;
     box-sizing: border-box;
 }
+
+/* Estilo dos subtítulos */
+.subtitle {
+    font-size: 24px;
+    margin-left: 15px;
+    margin-bottom: 15px;
+}

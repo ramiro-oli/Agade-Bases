@@ -1,4 +1,3 @@
-
 console.log("Olá Agadê!");
 
 // pegar o id da base selecionada, cria variavel para receber as fontes e troca o botão

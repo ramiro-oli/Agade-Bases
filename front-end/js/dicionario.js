@@ -1,0 +1,254 @@
+// Identifica o ID da base pela URL
+const parametros = new URLSearchParams(window.location.search);
+const id_base = parametros.get("id_base");
+
+
+// Busca os dados da tabela do dicionário
+function carregarTabela() {
+
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "buscarTabela",
+            id_base: id_base
+        },
+
+        function(resposta) {
+
+            if (!resposta.sucesso) {
+                alert(resposta.mensagem);
+                return;
+            }
+
+            $("#nome").val(resposta.tabela.nome);
+            $("#descricao").val(resposta.tabela.descricao);
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao carregar os dados da tabela."
+        );
+
+    });
+
+}
+
+
+// Busca as colunas vinculadas ao dicionário
+function carregarColunas() {
+
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "buscarColunas",
+            id_base: id_base
+        },
+
+        function(resposta) {
+
+            if (!resposta.sucesso) {
+                alert(resposta.mensagem);
+                return;
+            }
+
+            const lista = $("#lista-colunas");
+
+            lista.empty();
+
+            resposta.colunas.forEach(function(coluna) {
+
+                // Cria o grupo de campos da coluna
+                const grupo = $("<div>").css({
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                    marginBottom: "20px",
+                    maxWidth: "400px"
+                });
+
+
+                // Nome da coluna como título
+                const titulo = $("<h3>").text(coluna.nome);
+
+
+                // Campo Nome
+                const labelNome = $("<label>")
+                    .text("Nome:")
+                    .attr("for", "nome-coluna-" + coluna.id_coluna);
+
+                const inputNome = $("<input>")
+                    .attr("type", "text")
+                    .attr("id", "nome-coluna-" + coluna.id_coluna)
+                    .addClass("campo-coluna")
+                    .attr("data-id", coluna.id_coluna)
+                    .attr("data-campo", "nome")
+                    .val(coluna.nome);
+
+
+                // Campo Descrição
+                const labelDescricao = $("<label>")
+                    .text("Descrição:")
+                    .attr("for", "descricao-coluna-" + coluna.id_coluna);
+
+                const inputDescricao = $("<textarea>")
+                    .attr("id", "descricao-coluna-" + coluna.id_coluna)
+                    .attr("rows", "3")
+                    .addClass("campo-coluna")
+                    .attr("data-id", coluna.id_coluna)
+                    .attr("data-campo", "descricao")
+                    .val(coluna.descricao);
+
+
+                // Campo Nome SQL
+                const labelNomeSql = $("<label>")
+                    .text("Nome SQL:")
+                    .attr("for", "nome-sql-coluna-" + coluna.id_coluna);
+
+                const inputNomeSql = $("<input>")
+                    .attr("type", "text")
+                    .attr("id", "nome-sql-coluna-" + coluna.id_coluna)
+                    .addClass("campo-coluna")
+                    .attr("data-id", coluna.id_coluna)
+                    .attr("data-campo", "nome_sql")
+                    .val(coluna.nome_sql);
+
+
+                // Adiciona os elementos ao grupo
+                grupo.append(
+                    titulo,
+                    labelNome,
+                    inputNome,
+                    labelDescricao,
+                    inputDescricao,
+                    labelNomeSql,
+                    inputNomeSql
+                );
+
+
+                // Adiciona o grupo à lista
+                lista.append(grupo);
+
+            });
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao carregar as colunas."
+        );
+
+    });
+
+}
+
+
+// Atualiza a tabela e todas as colunas em uma única transação
+function atualizarDicionario() {
+
+    const colunas = [];
+
+
+    // Agrupa os campos de cada coluna
+    $(".campo-coluna").each(function() {
+
+        const id_coluna = $(this).attr("data-id");
+        const campo = $(this).attr("data-campo");
+        const valor = $(this).val();
+
+        let coluna = colunas.find(function(item) {
+            return item.id_coluna === id_coluna;
+        });
+
+        if (!coluna) {
+
+            coluna = {
+                id_coluna: id_coluna
+            };
+
+            colunas.push(coluna);
+
+        }
+
+        coluna[campo] = valor;
+
+    });
+
+
+    // Envia todos os dados em uma única requisição
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "atualizarDicionario",
+            id_base: id_base,
+
+            nome: $("#nome").val(),
+            descricao: $("#descricao").val(),
+
+            colunas: JSON.stringify(colunas)
+        },
+
+        function(resposta) {
+
+            if (resposta.sucesso) {
+
+                alert(resposta.mensagem);
+
+            } else {
+
+                alert(resposta.mensagem);
+
+            }
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao atualizar o dicionário."
+        );
+
+    });
+
+}
+
+
+// Executa quando a página carregar
+$(document).ready(function() {
+
+    // Verifica se o ID da base foi informado
+    if (!id_base) {
+
+        alert("ID da base não informado.");
+
+        return;
+
+    }
+
+
+    // Carrega os dados da tabela e das colunas
+    carregarTabela();
+    carregarColunas();
+
+
+    // Intercepta o envio do formulário
+    $("#form-dicionario").on("submit", function(event) {
+
+        event.preventDefault();
+
+        atualizarDicionario();
+
+    });
+
+});

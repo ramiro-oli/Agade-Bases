@@ -4,6 +4,7 @@ require_once __DIR__ . '/config.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
+
 // Schemas utilizados
 $schema_bases_fontes = 'agade_software';
 $schema_dicionario = 'ramon';
@@ -11,73 +12,21 @@ $schema_dados = 'public';
 
 
 /**
- * Baixa o conteúdo de uma URL usando cURL.
- */
-function baixarArquivo(string $url): string
-{
-    if (!filter_var($url, FILTER_VALIDATE_URL)) {
-        throw new Exception('A URL informada é inválida.');
-    }
-
-    $protocolo = parse_url($url, PHP_URL_SCHEME);
-
-    if (strtolower((string) $protocolo) !== 'https') {
-        throw new Exception('A URL precisa utilizar HTTPS.');
-    }
-
-    $curl = curl_init($url);
-
-    curl_setopt_array($curl, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_MAXREDIRS => 5,
-        CURLOPT_CONNECTTIMEOUT => 15,
-        CURLOPT_TIMEOUT => 60,
-        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
-        CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2
-    ]);
-
-    $conteudo = curl_exec($curl);
-
-    $erro = curl_error($curl);
-    $status_http = curl_getinfo($curl, CURLINFO_HTTP_CODE);
-
-    curl_close($curl);
-
-    if ($conteudo === false) {
-        throw new Exception('Erro ao baixar o JSON: ' . $erro);
-    }
-
-    if ($status_http < 200 || $status_http >= 300) {
-        throw new Exception(
-            'A URL retornou o status HTTP ' . $status_http . '.'
-        );
-    }
-
-    return $conteudo;
-}
-
-
-/**
- * Cria o dicionário, registra suas colunas e cadastra
- * uma regra de tipo associada a cada coluna.
+ * Cria o dicionário e registra suas colunas.
  */
 function criarDicionario(
     $conn,
     $id_base,
-    $url,
     $schema_bases_fontes,
     $schema_dicionario,
     $schema_dados
-): void {
+) {
 
     $transacao_iniciada = false;
 
     try {
 
-        // 1. Validar os dados recebidos
+        // 1. Validar o ID recebido
         if (
             filter_var($id_base, FILTER_VALIDATE_INT) === false ||
             (int) $id_base <= 0
@@ -87,18 +36,10 @@ function criarDicionario(
 
         $id_base = (int) $id_base;
 
-        // A URL do JSON é opcional.
-        // Quando não houver JSON selecionado, a descrição padrão será utilizada.
-        if ($url !== null && !is_string($url)) {
-            throw new Exception('A URL do JSON é inválida.');
-        }
 
-        $url = is_string($url) ? trim($url) : '';
-
-
-        // 2. Buscar os dados da base
+        // 2. Buscar a tabela de destino da base
         $sql = "
-            SELECT tabela_destino, fonte_api
+            SELECT tabela_destino
             FROM {$schema_bases_fontes}.bases
             WHERE id_base = $1
         ";
@@ -109,7 +50,7 @@ function criarDicionario(
             [$id_base]
         );
 
-        if ($resultado === false) {
+        if (!$resultado) {
             throw new Exception(
                 'Erro ao consultar a base: ' . pg_last_error($conn)
             );
@@ -118,11 +59,10 @@ function criarDicionario(
         $base = pg_fetch_assoc($resultado);
 
         if (!$base) {
-            throw new Exception('A base informada não foi encontrada.');
+            throw new Exception('A base não foi encontrada.');
         }
 
         $tabela_destino = trim($base['tabela_destino'] ?? '');
-        $fonte_api = trim($base['fonte_api'] ?? '');
 
         if ($tabela_destino === '') {
             throw new Exception(
@@ -130,16 +70,8 @@ function criarDicionario(
             );
         }
 
-        if ($fonte_api === '') {
-            throw new Exception(
-                'A base não possui uma URL de API do CKAN configurada.'
-            );
-        }
 
-        $fonte_api = rtrim($fonte_api, '/');
-
-
-        // 3. Verificar se já existe um dicionário para essa base
+        // 3. Verificar se já existe um dicionário
         $sql = "
             SELECT id_tabela
             FROM {$schema_dicionario}.tabelas
@@ -153,223 +85,21 @@ function criarDicionario(
             [$id_base]
         );
 
-        if ($resultado === false) {
+        if (!$resultado) {
             throw new Exception(
-                'Erro ao verificar o dicionário existente: ' .
+                'Erro ao verificar o dicionário: ' .
                 pg_last_error($conn)
             );
         }
 
         if (pg_fetch_assoc($resultado)) {
             throw new Exception(
-                'Já existe um dicionário cadastrado para essa base.'
+                'Já existe um dicionário para essa base.'
             );
         }
 
 
-        // 4. Obter a descrição da tabela.
-        // Se um JSON foi selecionado, tentar obter a descrição dele.
-        // Sem JSON, a criação continua usando a descrição padrão.
-        $descricao_tabela = '...';
-
-        if ($url !== '') {
-            $conteudo_json = baixarArquivo($url);
-            $dados_json = json_decode($conteudo_json, true);
-
-            if (!is_array($dados_json)) {
-                throw new Exception(
-                    'Não foi possível interpretar o JSON selecionado.'
-                );
-            }
-
-            $descricao_json =
-                $dados_json['metadados']['cabecalho']['descricao'] ?? '...';
-
-            if (
-                is_string($descricao_json) &&
-                trim($descricao_json) !== ''
-            ) {
-                $descricao_tabela = trim($descricao_json);
-            }
-        }
-
-
-        // 5. Buscar os resources cadastrados para essa base
-        $sql = "
-            SELECT nome, resource_id, url, delimitador
-            FROM {$schema_bases_fontes}.fontes
-            WHERE id_base = $1
-              AND resource_id IS NOT NULL
-              AND TRIM(resource_id) <> ''
-        ";
-
-        $resultado = pg_query_params(
-            $conn,
-            $sql,
-            [$id_base]
-        );
-
-        if ($resultado === false) {
-            throw new Exception(
-                'Erro ao consultar os resources da base: ' .
-                pg_last_error($conn)
-            );
-        }
-
-        $resources = [];
-        $maior_ano = -1;
-
-        while ($resource = pg_fetch_assoc($resultado)) {
-
-            $nome_resource = trim($resource['nome'] ?? '');
-            $url_resource = trim($resource['url'] ?? '');
-            $delimitador = trim($resource['delimitador'] ?? '');
-
-            if (
-                $nome_resource === '' ||
-                $url_resource === '' ||
-                trim($resource['resource_id']) === ''
-            ) {
-                continue;
-            }
-
-            /*
-             * Considerar resources CSV.
-             *
-             * Um resource é considerado CSV quando:
-             * - a URL contém uma extensão .csv; ou
-             * - existe um delimitador cadastrado para ele.
-             */
-            $url_sem_query = preg_split(
-                '/[?#]/',
-                $url_resource,
-                2
-            )[0];
-
-            $eh_csv =
-                preg_match('/\.csv$/i', $url_sem_query) === 1
-                || $delimitador !== '';
-
-            if (!$eh_csv) {
-                continue;
-            }
-
-            // Extrair o ano do nome, por exemplo: "IPTU - 2026".
-            if (
-                !preg_match(
-                    '/\b((?:19|20)\d{2})\b/',
-                    $nome_resource,
-                    $correspondencia
-                )
-            ) {
-                continue;
-            }
-
-            $ano = (int) $correspondencia[1];
-
-            if ($ano > $maior_ano) {
-                $maior_ano = $ano;
-                $resources = [$resource];
-            } elseif ($ano === $maior_ano) {
-                $resources[] = $resource;
-            }
-        }
-
-        if (count($resources) === 0) {
-            throw new Exception(
-                'Nenhum resource CSV com ano identificado no nome ' .
-                'foi encontrado para essa base.'
-            );
-        }
-
-        if (count($resources) > 1) {
-            throw new Exception(
-                'Existe mais de um resource CSV com o ano mais recente ' .
-                'para essa base. Verifique os nomes dos resources.'
-            );
-        }
-
-        $resource_mais_recente = $resources[0];
-
-        $resource_id = trim(
-            $resource_mais_recente['resource_id']
-        );
-
-
-        // 6. Consultar os campos do resource mais recente na API do CKAN
-        $url_api = $fonte_api
-            . '/api/3/action/datastore_search?resource_id='
-            . rawurlencode($resource_id)
-            . '&limit=0';
-
-        $conteudo_api = baixarArquivo($url_api);
-
-        $dados_api = json_decode($conteudo_api, true);
-
-        if (!is_array($dados_api)) {
-            throw new Exception(
-                'A API do CKAN retornou uma resposta JSON inválida.'
-            );
-        }
-
-        if (($dados_api['success'] ?? false) !== true) {
-            $mensagem_api =
-                $dados_api['error']['message']
-                ?? 'Erro não especificado pela API do CKAN.';
-
-            throw new Exception(
-                'A consulta à API do CKAN falhou: ' . $mensagem_api
-            );
-        }
-
-        $campos_api = $dados_api['result']['fields'] ?? null;
-
-        if (!is_array($campos_api)) {
-            throw new Exception(
-                'A resposta da API do CKAN não contém os campos esperados.'
-            );
-        }
-
-        // Guardar o nome (id) e o tipo de cada campo retornado pela API.
-        $campos_dicionario_api = [];
-
-        foreach ($campos_api as $campo) {
-
-            if (
-                !isset($campo['id']) ||
-                !is_string($campo['id']) ||
-                trim($campo['id']) === ''
-            ) {
-                throw new Exception(
-                    'A API do CKAN retornou um campo sem nome válido.'
-                );
-            }
-
-            if (
-                !isset($campo['type']) ||
-                !is_string($campo['type']) ||
-                trim($campo['type']) === ''
-            ) {
-                throw new Exception(
-                    'A API do CKAN retornou o campo "' .
-                    $campo['id'] . '" sem um tipo válido.'
-                );
-            }
-
-            $campos_dicionario_api[] = [
-                'nome' => $campo['id'],
-                'tipo' => trim($campo['type'])
-            ];
-        }
-
-        if (count($campos_dicionario_api) === 0) {
-            throw new Exception(
-                'Nenhum campo foi retornado pela API do CKAN.'
-            );
-        }
-
-
-        // 7. Buscar as colunas reais da tabela de destino em public
+        // 4. Buscar as colunas da tabela de destino
         $sql = "
             SELECT column_name
             FROM information_schema.columns
@@ -384,68 +114,45 @@ function criarDicionario(
             [$schema_dados, $tabela_destino]
         );
 
-        if ($resultado === false) {
+        if (!$resultado) {
             throw new Exception(
-                'Erro ao consultar as colunas da tabela: ' .
+                'Erro ao consultar as colunas: ' .
                 pg_last_error($conn)
             );
         }
 
-        $nomes_colunas_sql = [];
+        $colunas = [];
 
         while ($coluna = pg_fetch_assoc($resultado)) {
-            $nomes_colunas_sql[] = $coluna['column_name'];
-        }
 
-        if (count($nomes_colunas_sql) === 0) {
-            throw new Exception(
-                "Nenhuma coluna foi encontrada na tabela " .
-                "{$schema_dados}.{$tabela_destino}."
-            );
-        }
+            $nome_coluna = $coluna['column_name'];
 
-
-        // 8. Verificar se os campos correspondem em quantidade
-        if (count($campos_dicionario_api) !== count($nomes_colunas_sql)) {
-            throw new Exception(
-                'A quantidade de campos retornados pela API do CKAN (' .
-                count($campos_dicionario_api) .
-                ') é diferente da quantidade de colunas da tabela em ' .
-                $schema_dados . ' (' .
-                count($nomes_colunas_sql) .
-                '). O dicionário não foi criado para evitar associações incorretas.'
-            );
-        }
-
-
-        // 9. Associar os nomes e tipos da API aos nomes SQL pela posição
-        $colunas_dicionario = [];
-
-        foreach ($campos_dicionario_api as $indice => $campo_api) {
-
-            $colunas_dicionario[] = [
-                'nome' => $campo_api['nome'],
-                'tipo' => $campo_api['tipo'],
+            $colunas[] = [
+                'nome' => $nome_coluna,
                 'descricao' => '...',
-                'nome_sql' => $nomes_colunas_sql[$indice]
+                'nome_sql' => $nome_coluna
             ];
+
+        }
+
+        if (count($colunas) === 0) {
+            throw new Exception(
+                'Nenhuma coluna foi encontrada na tabela de destino.'
+            );
         }
 
 
-        // 10. Iniciar a transação
-        $resultado = pg_query($conn, 'BEGIN');
-
-        if ($resultado === false) {
+        // 5. Iniciar transação
+        if (!pg_query($conn, 'BEGIN')) {
             throw new Exception(
-                'Não foi possível iniciar a transação: ' .
-                pg_last_error($conn)
+                'Não foi possível iniciar a transação.'
             );
         }
 
         $transacao_iniciada = true;
 
 
-        // 11. Inserir o dicionário da tabela
+        // 6. Inserir a tabela no dicionário
         $sql = "
             INSERT INTO {$schema_dicionario}.tabelas
                 (nome, descricao, id_base)
@@ -459,61 +166,42 @@ function criarDicionario(
             $sql,
             [
                 $tabela_destino,
-                $descricao_tabela,
+                '...',
                 $id_base
             ]
         );
 
-        if ($resultado === false) {
+        if (!$resultado) {
             throw new Exception(
-                'Erro ao inserir o dicionário: ' .
+                'Erro ao criar a tabela do dicionário: ' .
                 pg_last_error($conn)
             );
         }
 
         $tabela = pg_fetch_assoc($resultado);
 
-        if (!$tabela || !isset($tabela['id_tabela'])) {
+        if (!$tabela) {
             throw new Exception(
-                'Não foi possível obter o ID do dicionário criado.'
+                'Não foi possível obter o ID da tabela criada.'
             );
         }
 
         $id_tabela = $tabela['id_tabela'];
 
 
-        // 12. Inserir as colunas e obter o ID de cada uma
-        $sql_coluna = "
+        // 7. Inserir as colunas
+        $sql = "
             INSERT INTO {$schema_dicionario}.colunas
                 (nome, descricao, nome_sql, id_tabela)
             VALUES
                 ($1, $2, $3, $4)
-            RETURNING id_coluna
         ";
 
-        // SQL para cadastrar uma regra vinculada à coluna.
-        $sql_regra = "
-            INSERT INTO {$schema_dicionario}.regras
-                (nome)
-            VALUES
-                ($1)
-            RETURNING id_regra
-        ";
+        foreach ($colunas as $coluna) {
 
-        // SQL para associar a regra à coluna.
-        $sql_regra_coluna = "
-            INSERT INTO {$schema_dicionario}.regras_colunas
-                (id_regra, id_coluna)
-            VALUES
-                ($1, $2)
-        ";
-
-        foreach ($colunas_dicionario as $coluna) {
-
-            // 12.1. Inserir a coluna e recuperar seu ID
             $resultado = pg_query_params(
                 $conn,
-                $sql_coluna,
+                $sql,
                 [
                     $coluna['nome'],
                     $coluna['descricao'],
@@ -522,7 +210,7 @@ function criarDicionario(
                 ]
             );
 
-            if ($resultado === false) {
+            if (!$resultado) {
                 throw new Exception(
                     'Erro ao inserir a coluna "' .
                     $coluna['nome'] . '": ' .
@@ -530,103 +218,28 @@ function criarDicionario(
                 );
             }
 
-            $registro_coluna = pg_fetch_assoc($resultado);
-
-            if (
-                !$registro_coluna ||
-                !isset($registro_coluna['id_coluna'])
-            ) {
-                throw new Exception(
-                    'Não foi possível obter o ID da coluna "' .
-                    $coluna['nome'] . '".'
-                );
-            }
-
-            $id_coluna = $registro_coluna['id_coluna'];
-
-
-            // 12.2. Montar o nome da regra com o tipo retornado pelo CKAN
-            $nome_regra = 'O tipo da coluna ' .
-                $coluna['nome'] .
-                ' deve ser ' .
-                $coluna['tipo'];
-
-
-            // 12.3. Inserir a regra e recuperar seu ID
-            $resultado = pg_query_params(
-                $conn,
-                $sql_regra,
-                [$nome_regra]
-            );
-
-            if ($resultado === false) {
-                throw new Exception(
-                    'Erro ao inserir a regra da coluna "' .
-                    $coluna['nome'] . '": ' .
-                    pg_last_error($conn)
-                );
-            }
-
-            $registro_regra = pg_fetch_assoc($resultado);
-
-            if (
-                !$registro_regra ||
-                !isset($registro_regra['id_regra'])
-            ) {
-                throw new Exception(
-                    'Não foi possível obter o ID da regra da coluna "' .
-                    $coluna['nome'] . '".'
-                );
-            }
-
-            $id_regra = $registro_regra['id_regra'];
-
-
-            // 12.4. Associar a regra à coluna correspondente
-            $resultado = pg_query_params(
-                $conn,
-                $sql_regra_coluna,
-                [
-                    $id_regra,
-                    $id_coluna
-                ]
-            );
-
-            if ($resultado === false) {
-                throw new Exception(
-                    'Erro ao associar a regra à coluna "' .
-                    $coluna['nome'] . '": ' .
-                    pg_last_error($conn)
-                );
-            }
         }
 
 
-        // 13. Confirmar a transação
-        $resultado = pg_query($conn, 'COMMIT');
-
-        if ($resultado === false) {
+        // 8. Confirmar transação
+        if (!pg_query($conn, 'COMMIT')) {
             throw new Exception(
-                'Erro ao confirmar a transação: ' .
-                pg_last_error($conn)
+                'Erro ao confirmar a transação.'
             );
         }
 
         $transacao_iniciada = false;
 
 
-        // 14. Retornar sucesso
+        // 9. Retornar sucesso
         echo json_encode([
             'sucesso' => true,
             'mensagem' => 'Dicionário criado com sucesso.',
             'id_tabela' => $id_tabela,
             'tabela_destino' => $tabela_destino,
-            'resource_utilizado' => $resource_mais_recente['nome'],
-            'resource_id' => $resource_id,
-            'ano_resource' => $maior_ano,
-            'quantidade_colunas' => count($colunas_dicionario),
-            'quantidade_regras' => count($colunas_dicionario)
+            'quantidade_colunas' => count($colunas)
         ], JSON_UNESCAPED_UNICODE);
+
 
     } catch (Throwable $e) {
 
@@ -640,18 +253,473 @@ function criarDicionario(
             'sucesso' => false,
             'mensagem' => $e->getMessage()
         ], JSON_UNESCAPED_UNICODE);
+
     }
+
 }
 
 
-// Executar a criação do dicionário
-criarDicionario(
+/**
+ * Busca os dados da tabela do dicionário.
+ */
+function buscarTabela(
     $conn,
-    $_POST['id_base'] ?? null,
-    $_POST['url'] ?? null,
-    $schema_bases_fontes,
-    $schema_dicionario,
-    $schema_dados
-);
+    $id_base,
+    $schema_dicionario
+) {
+
+    try {
+
+        // 1. Validar o ID
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+
+
+        // 2. Buscar os dados da tabela
+        $sql = "
+            SELECT nome, descricao
+            FROM {$schema_dicionario}.tabelas
+            WHERE id_base = $1
+            LIMIT 1
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao buscar a tabela: ' .
+                pg_last_error($conn)
+            );
+        }
+
+        $tabela = pg_fetch_assoc($resultado);
+
+        if (!$tabela) {
+            throw new Exception(
+                'O dicionário dessa base não foi encontrado.'
+            );
+        }
+
+
+        // 3. Retornar os dados
+        echo json_encode([
+            'sucesso' => true,
+            'tabela' => $tabela
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+/**
+ * Busca todas as colunas vinculadas ao dicionário.
+ */
+function buscarColunas(
+    $conn,
+    $id_base,
+    $schema_dicionario
+) {
+
+    try {
+
+        // 1. Validar o ID
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+
+
+        // 2. Buscar as colunas
+        $sql = "
+            SELECT
+                c.id_coluna,
+                c.nome,
+                c.descricao,
+                c.nome_sql
+            FROM {$schema_dicionario}.colunas c
+            INNER JOIN {$schema_dicionario}.tabelas t
+                ON t.id_tabela = c.id_tabela
+            WHERE t.id_base = $1
+            ORDER BY c.id_coluna
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao buscar as colunas: ' .
+                pg_last_error($conn)
+            );
+        }
+
+
+        // 3. Organizar os resultados
+        $colunas = pg_fetch_all($resultado);
+
+        if ($colunas === false) {
+            $colunas = [];
+        }
+
+
+        // 4. Retornar os dados
+        echo json_encode([
+            'sucesso' => true,
+            'colunas' => $colunas
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+/**
+ * Atualiza a tabela e todas as suas colunas
+ * utilizando uma única transação.
+ */
+function atualizarDicionario(
+    $conn,
+    $id_base,
+    $nome,
+    $descricao,
+    $colunas,
+    $schema_dicionario
+) {
+
+    $transacao_iniciada = false;
+
+    try {
+
+        // 1. Validar o ID da base
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+
+
+        // 2. Validar os dados da tabela
+        if (!is_string($nome) || trim($nome) === '') {
+            throw new Exception(
+                'O nome da tabela não pode ficar vazio.'
+            );
+        }
+
+        if (!is_string($descricao)) {
+            throw new Exception(
+                'A descrição da tabela é inválida.'
+            );
+        }
+
+        if (!is_array($colunas)) {
+            throw new Exception(
+                'Os dados das colunas são inválidos.'
+            );
+        }
+
+        $nome = trim($nome);
+        $descricao = trim($descricao);
+
+
+        // 3. Buscar o ID da tabela do dicionário
+        $sql = "
+            SELECT id_tabela
+            FROM {$schema_dicionario}.tabelas
+            WHERE id_base = $1
+            LIMIT 1
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao consultar a tabela do dicionário: ' .
+                pg_last_error($conn)
+            );
+        }
+
+        $tabela = pg_fetch_assoc($resultado);
+
+        if (!$tabela) {
+            throw new Exception(
+                'O dicionário dessa base não foi encontrado.'
+            );
+        }
+
+        $id_tabela = $tabela['id_tabela'];
+
+
+        // 4. Iniciar uma única transação
+        if (!pg_query($conn, 'BEGIN')) {
+            throw new Exception(
+                'Não foi possível iniciar a transação.'
+            );
+        }
+
+        $transacao_iniciada = true;
+
+
+        // 5. Atualizar os dados da tabela
+        $sql = "
+            UPDATE {$schema_dicionario}.tabelas
+            SET
+                nome = $1,
+                descricao = $2
+            WHERE id_tabela = $3
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [
+                $nome,
+                $descricao,
+                $id_tabela
+            ]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao atualizar a tabela: ' .
+                pg_last_error($conn)
+            );
+        }
+
+
+        // 6. Preparar atualização das colunas
+        $sql = "
+            UPDATE {$schema_dicionario}.colunas
+            SET
+                nome = $1,
+                descricao = $2,
+                nome_sql = $3
+            WHERE id_coluna = $4
+              AND id_tabela = $5
+        ";
+
+
+        // 7. Atualizar cada coluna
+        foreach ($colunas as $coluna) {
+
+            // Validar o ID da coluna
+            if (
+                !isset($coluna['id_coluna']) ||
+                filter_var(
+                    $coluna['id_coluna'],
+                    FILTER_VALIDATE_INT
+                ) === false ||
+                (int) $coluna['id_coluna'] <= 0
+            ) {
+                throw new Exception(
+                    'Foi recebido um ID de coluna inválido.'
+                );
+            }
+
+
+            // Validar o nome
+            if (
+                !isset($coluna['nome']) ||
+                !is_string($coluna['nome']) ||
+                trim($coluna['nome']) === ''
+            ) {
+                throw new Exception(
+                    'O nome de uma coluna não pode ficar vazio.'
+                );
+            }
+
+
+            // Validar a descrição
+            if (
+                !isset($coluna['descricao']) ||
+                !is_string($coluna['descricao'])
+            ) {
+                throw new Exception(
+                    'A descrição de uma coluna é inválida.'
+                );
+            }
+
+
+            // Validar o nome SQL
+            if (
+                !isset($coluna['nome_sql']) ||
+                !is_string($coluna['nome_sql']) ||
+                trim($coluna['nome_sql']) === ''
+            ) {
+                throw new Exception(
+                    'O nome SQL de uma coluna não pode ficar vazio.'
+                );
+            }
+
+
+            // Executar atualização
+            $resultado = pg_query_params(
+                $conn,
+                $sql,
+                [
+                    trim($coluna['nome']),
+                    trim($coluna['descricao']),
+                    trim($coluna['nome_sql']),
+                    (int) $coluna['id_coluna'],
+                    $id_tabela
+                ]
+            );
+
+            if (!$resultado) {
+                throw new Exception(
+                    'Erro ao atualizar uma coluna: ' .
+                    pg_last_error($conn)
+                );
+            }
+
+            if (pg_affected_rows($resultado) === 0) {
+                throw new Exception(
+                    'Uma das colunas não foi encontrada no dicionário.'
+                );
+            }
+
+        }
+
+
+        // 8. Confirmar todas as alterações
+        if (!pg_query($conn, 'COMMIT')) {
+            throw new Exception(
+                'Erro ao confirmar a atualização do dicionário.'
+            );
+        }
+
+        $transacao_iniciada = false;
+
+
+        // 9. Retornar sucesso
+        echo json_encode([
+            'sucesso' => true,
+            'mensagem' => 'Dicionário atualizado com sucesso.'
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        // Desfazer todas as alterações em caso de erro
+        if ($transacao_iniciada) {
+            pg_query($conn, 'ROLLBACK');
+        }
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+// Identificar a operação solicitada
+$acao = $_POST['acao'] ?? '';
+
+switch ($acao) {
+
+    case 'buscarTabela':
+
+        buscarTabela(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    case 'buscarColunas':
+
+        buscarColunas(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    case 'atualizarDicionario':
+
+        $colunas = json_decode(
+            $_POST['colunas'] ?? '',
+            true
+        );
+
+        atualizarDicionario(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $_POST['nome'] ?? null,
+            $_POST['descricao'] ?? null,
+            $colunas,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    default:
+
+        // Criação do dicionário
+        criarDicionario(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $schema_bases_fontes,
+            $schema_dicionario,
+            $schema_dados
+        );
+
+        break;
+
+}
 
 ?>
