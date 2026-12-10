@@ -4,7 +4,6 @@ require_once __DIR__ . '/config.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
-
 // Schemas utilizados
 $schema_bases_fontes = 'agade_software';
 $schema_dicionario = 'ramon';
@@ -412,6 +411,84 @@ function buscarColunas(
 
 
 /**
+ * Busca as funções associadas à base.
+ */
+function buscarFuncoes(
+    $conn,
+    $id_base,
+    $schema_dicionario
+) {
+
+    try {
+
+        // 1. Validar o ID
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+
+
+        // 2. Buscar as funções associadas à base
+        $sql = "
+            SELECT DISTINCT
+                f.id_funcao,
+                f.nome,
+                f.descricao
+            FROM {$schema_dicionario}.funcoes f
+            INNER JOIN {$schema_dicionario}.funcoes_bases fb
+                ON fb.id_funcao = f.id_funcao
+            WHERE fb.id_base = $1
+            ORDER BY f.nome
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao buscar as funções: ' .
+                pg_last_error($conn)
+            );
+        }
+
+
+        // 3. Organizar os resultados
+        $funcoes = pg_fetch_all($resultado);
+
+        if ($funcoes === false) {
+            $funcoes = [];
+        }
+
+
+        // 4. Retornar os dados
+        echo json_encode([
+            'sucesso' => true,
+            'funcoes' => $funcoes
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+/**
  * Atualiza a tabela e todas as suas colunas
  * utilizando uma única transação.
  */
@@ -680,6 +757,17 @@ switch ($acao) {
     case 'buscarColunas':
 
         buscarColunas(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    case 'buscarFuncoes':
+
+        buscarFuncoes(
             $conn,
             $_POST['id_base'] ?? null,
             $schema_dicionario

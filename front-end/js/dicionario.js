@@ -151,6 +151,89 @@ function carregarColunas() {
 }
 
 
+// Busca as funções associadas à base
+function carregarFuncoes() {
+
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "buscarFuncoes",
+            id_base: id_base
+        },
+
+        function(resposta) {
+
+            if (!resposta.sucesso) {
+                alert(resposta.mensagem);
+                return;
+            }
+
+            const lista = $("#lista-funcoes");
+
+            lista.empty();
+
+
+            // Verifica se existem funções associadas à base
+            if (resposta.funcoes.length === 0) {
+
+                lista.append(
+                    $("<p>").text("Nenhuma função associada a esta base.")
+                );
+
+                return;
+
+            }
+
+
+            // Percorre as funções retornadas pelo PHP
+            resposta.funcoes.forEach(function(funcao) {
+
+                // Cria o grupo da função
+                const grupo = $("<div>").css({
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                    marginBottom: "20px",
+                    maxWidth: "400px"
+                });
+
+
+                // Nome da função como título
+                const titulo = $("<h3>").text(funcao.nome);
+
+
+                // Descrição da função
+                const descricao = $("<p>").text(funcao.descricao);
+
+
+                // Adiciona os elementos ao grupo
+                grupo.append(
+                    titulo,
+                    descricao
+                );
+
+
+                // Adiciona o grupo à lista
+                lista.append(grupo);
+
+            });
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao carregar as funções."
+        );
+
+    });
+
+}
+
+
 // Atualiza a tabela e todas as colunas em uma única transação
 function atualizarDicionario() {
 
@@ -237,9 +320,10 @@ $(document).ready(function() {
     }
 
 
-    // Carrega os dados da tabela e das colunas
+    // Carrega os dados da tabela, das colunas e das funções
     carregarTabela();
     carregarColunas();
+    carregarFuncoes();
 
 
     // Intercepta o envio do formulário
