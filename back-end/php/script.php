@@ -51,6 +51,7 @@ switch ($acao) {
         break;
 }
 
+
 // função que vai listar as bases
 function listarBases($conn, $schema) {
 
@@ -103,6 +104,7 @@ function listarBases($conn, $schema) {
         "bases" => $bases
     ]);
 }
+
 
 // função que vai buscar os dados da base para preencher o formulário
 function buscarDados($conn, $schema) {
@@ -185,6 +187,7 @@ function buscarDados($conn, $schema) {
     ]);
 }
 
+
 // função que vai listar os packages
 function listarPackages() {
 
@@ -206,6 +209,7 @@ function listarPackages() {
     echo json_encode($resultado);
 }
 
+
 function packageShow() {
 
     // guarda as variáveis do post dentro da função
@@ -225,6 +229,7 @@ function packageShow() {
     // devolve para o js
     echo json_encode($resultado);
 }
+
 
 // função que faz a requisição ckan
 function requisicaoCKAN(string $url) {
@@ -258,6 +263,7 @@ function requisicaoCKAN(string $url) {
     // converte a resposta em um array e devolve para quem chamou
     return json_decode($json, true);
 }
+
 
 function criarBasesFontes($conn, $schema) {
 
@@ -415,6 +421,7 @@ function criarBasesFontes($conn, $schema) {
     ]);
 }
 
+
 // função que atualiza a base e as fontes
 function atualizarBaseFontes($conn, $schema) {
 
@@ -476,6 +483,9 @@ function atualizarBaseFontes($conn, $schema) {
     if ($fontes_atuais === false) {
         $fontes_atuais = [];
     }
+
+    // indica se alguma fonte foi adicionada ou removida
+    $fontes_alteradas = false;
 
     // salva o insert
     $sql_fonte = "
@@ -547,6 +557,9 @@ function atualizarBaseFontes($conn, $schema) {
                 return;
             }
 
+            // indica que uma fonte foi adicionada
+            $fontes_alteradas = true;
+
         } else {
 
             // atualiza a etiqueta de um resource que já existe na base
@@ -614,6 +627,38 @@ function atualizarBaseFontes($conn, $schema) {
 
                 return;
             }
+
+            // verifica se uma fonte foi efetivamente removida
+            if (pg_affected_rows($resultado) > 0) {
+                $fontes_alteradas = true;
+            }
+        }
+    }
+
+    // se houve adição ou remoção, limpa a última atualização de todas as fontes
+    if ($fontes_alteradas) {
+
+        $sql_atualizacao = "
+            UPDATE $schema.fontes
+            SET ultima_atualizacao = NULL
+            WHERE id_base = $1
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql_atualizacao,
+            [$id_base]
+        );
+
+        if (!$resultado) {
+            pg_query($conn, "ROLLBACK");
+
+            echo json_encode([
+                "erro" => "Erro ao atualizar a última atualização das fontes.",
+                "detalhes" => pg_last_error($conn)
+            ]);
+
+            return;
         }
     }
 
