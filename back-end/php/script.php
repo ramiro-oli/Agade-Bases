@@ -7,8 +7,9 @@ error_reporting(E_ALL);
 // chama o arquivo que faz a conexão com o banco de dados
 require_once 'config.php';
 
-// variável do schema a ser utilizado (trocar aqui quando for para agade_bases)
+// variáveis dos schemas utilizados
 $schema = "agade_software";
+$schema_dicionario = "ramon";
 
 // informa que a resposta será enviada em json
 header('Content-Type: application/json');
@@ -20,7 +21,7 @@ extract($_POST);
 switch ($acao) {
 
     case 'listarBases':
-        listarBases($conn, $schema);
+        listarBases($conn, $schema, $schema_dicionario);
         break;
 
     case 'buscarDados':
@@ -52,15 +53,20 @@ switch ($acao) {
 }
 
 // função que vai listar as bases
-function listarBases($conn, $schema) {
+function listarBases($conn, $schema, $schema_dicionario) {
 
-    // salva a consulta para encontrar as bases
+    // consulta as bases e verifica se possuem dicionário
     $sql = "
         SELECT
-            id_base,
-            nome
-        FROM $schema.bases
-        ORDER BY nome
+            b.id_base,
+            b.nome,
+            EXISTS (
+                SELECT 1
+                FROM {$schema_dicionario}.tabelas t
+                WHERE t.id_base = b.id_base
+            ) AS possui_dicionario
+        FROM {$schema}.bases b
+        ORDER BY b.nome
     ";
 
     // executa a consulta e guarda os resultados
@@ -83,6 +89,14 @@ function listarBases($conn, $schema) {
     if ($bases === false) {
         $bases = [];
     }
+
+    // converte o valor retornado pelo PostgreSQL em booleano
+    foreach ($bases as &$base) {
+        $base['possui_dicionario'] =
+            ($base['possui_dicionario'] === 't');
+    }
+
+    unset($base);
 
     // devolve para o js
     echo json_encode([
@@ -107,7 +121,7 @@ function buscarDados($conn, $schema) {
             fonte,
             fonte_link,
             fonte_api
-        FROM $schema.bases
+        FROM {$schema}.bases
         WHERE id_base = $1
     ";
 
@@ -124,7 +138,7 @@ function buscarDados($conn, $schema) {
         return;
     }
 
-    // transforma em array associativa
+    // transforma em array associativo
     $base = pg_fetch_assoc($resultado);
 
     // salva a consulta das fontes
@@ -134,7 +148,7 @@ function buscarDados($conn, $schema) {
             resource_id,
             delimitador,
             etiqueta
-        FROM $schema.fontes
+        FROM {$schema}.fontes
         WHERE id_base = $1
     ";
 
@@ -277,7 +291,7 @@ function criarBasesFontes($conn, $schema) {
 
     // cria o script de inserir a base e pegar o id_base gerado
     $sql_base = "
-        INSERT INTO $schema.bases
+        INSERT INTO {$schema}.bases
         (
             nome,
             descricao,
@@ -336,7 +350,7 @@ function criarBasesFontes($conn, $schema) {
 
     // monta o script para inserir as fontes
     $sql_fonte = "
-        INSERT INTO $schema.fontes
+        INSERT INTO {$schema}.fontes
         (
             resource_id,
             url,
@@ -440,7 +454,7 @@ function atualizarBaseFontes($conn, $schema) {
         SELECT
             package_id,
             resource_id
-        FROM $schema.fontes
+        FROM {$schema}.fontes
         WHERE id_base = $1
     ";
 
@@ -469,7 +483,7 @@ function atualizarBaseFontes($conn, $schema) {
 
     // salva o insert
     $sql_fonte = "
-        INSERT INTO $schema.fontes
+        INSERT INTO {$schema}.fontes
         (
             resource_id,
             url,
@@ -485,7 +499,7 @@ function atualizarBaseFontes($conn, $schema) {
 
     // salva o update da etiqueta
     $sql_etiqueta = "
-        UPDATE $schema.fontes
+        UPDATE {$schema}.fontes
         SET etiqueta = $1
         WHERE id_base = $2
             AND package_id = $3
@@ -537,7 +551,7 @@ function atualizarBaseFontes($conn, $schema) {
                 return;
             }
 
-            // indica que uma fonte foi adicionada
+            // registra que uma fonte foi adicionada
             $fontes_alteradas = true;
 
         } else {
@@ -565,7 +579,7 @@ function atualizarBaseFontes($conn, $schema) {
 
     // salva o delete
     $sql_delete = "
-        DELETE FROM $schema.fontes
+        DELETE FROM {$schema}.fontes
         WHERE id_base = $1
             AND package_id = $2
             AND resource_id = $3
@@ -608,33 +622,32 @@ function atualizarBaseFontes($conn, $schema) {
                 return;
             }
 
-            // verifica se uma fonte foi efetivamente removida
+            // registra que uma fonte foi removida
             if (pg_affected_rows($resultado) > 0) {
                 $fontes_alteradas = true;
             }
         }
     }
 
-    // se houve adição ou remoção, limpa a última atualização da base
+    // se alguma fonte foi adicionada ou removida,
+    // limpa a última atualização da base
     if ($fontes_alteradas) {
 
         $sql_atualizacao = "
-            UPDATE $schema.bases
+            UPDATE {$schema}.bases
             SET ultima_atualizacao = NULL
             WHERE id_base = $1
         ";
 
-        $resultado = pg_query_params(
-            $conn,
-            $sql_atualizacao,
-            [$id_base]
-        );
+        $resultado = pg_query_params($conn, $sql_atualizacao, [
+            $id_base
+        ]);
 
         if (!$resultado) {
             pg_query($conn, "ROLLBACK");
 
             echo json_encode([
-                "erro" => "Erro ao atualizar a última atualização da base.",
+                "erro" => "Erro ao limpar a última atualização da base.",
                 "detalhes" => pg_last_error($conn)
             ]);
 
@@ -644,7 +657,7 @@ function atualizarBaseFontes($conn, $schema) {
 
     // atualiza o delimitador de todas as fontes da base
     $sql_delimitador = "
-        UPDATE $schema.fontes
+        UPDATE {$schema}.fontes
         SET delimitador = $1
         WHERE id_base = $2
     ";
@@ -667,7 +680,7 @@ function atualizarBaseFontes($conn, $schema) {
 
     // salva o update da base
     $sql = "
-        UPDATE $schema.bases
+        UPDATE {$schema}.bases
         SET
             nome = $1,
             descricao = $2,
