@@ -54,18 +54,13 @@ switch ($acao) {
 // função que vai listar as bases
 function listarBases($conn, $schema) {
 
-    // consulta as bases e verifica se possuem dicionário
+    // salva a consulta para encontrar as bases
     $sql = "
         SELECT
-            b.id_base,
-            b.nome,
-            EXISTS (
-                SELECT 1
-                FROM ramon.tabelas t
-                WHERE t.id_base = b.id_base
-            ) AS possui_dicionario
-        FROM $schema.bases b
-        ORDER BY b.nome
+            id_base,
+            nome
+        FROM $schema.bases
+        ORDER BY nome
     ";
 
     // executa a consulta e guarda os resultados
@@ -88,14 +83,6 @@ function listarBases($conn, $schema) {
     if ($bases === false) {
         $bases = [];
     }
-
-    // converte o valor retornado pelo PostgreSQL em booleano
-    foreach ($bases as &$base) {
-        $base['possui_dicionario'] =
-            ($base['possui_dicionario'] === 't');
-    }
-
-    unset($base);
 
     // devolve para o js
     echo json_encode([
@@ -137,7 +124,7 @@ function buscarDados($conn, $schema) {
         return;
     }
 
-    // transforma em array associativo
+    // transforma em array associativa
     $base = pg_fetch_assoc($resultado);
 
     // salva a consulta das fontes
