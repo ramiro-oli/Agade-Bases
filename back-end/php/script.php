@@ -51,7 +51,6 @@ switch ($acao) {
         break;
 }
 
-
 // função que vai listar as bases
 function listarBases($conn, $schema) {
 
@@ -104,7 +103,6 @@ function listarBases($conn, $schema) {
         "bases" => $bases
     ]);
 }
-
 
 // função que vai buscar os dados da base para preencher o formulário
 function buscarDados($conn, $schema) {
@@ -187,7 +185,6 @@ function buscarDados($conn, $schema) {
     ]);
 }
 
-
 // função que vai listar os packages
 function listarPackages() {
 
@@ -209,7 +206,6 @@ function listarPackages() {
     echo json_encode($resultado);
 }
 
-
 function packageShow() {
 
     // guarda as variáveis do post dentro da função
@@ -229,7 +225,6 @@ function packageShow() {
     // devolve para o js
     echo json_encode($resultado);
 }
-
 
 // função que faz a requisição ckan
 function requisicaoCKAN(string $url) {
@@ -263,7 +258,6 @@ function requisicaoCKAN(string $url) {
     // converte a resposta em um array e devolve para quem chamou
     return json_decode($json, true);
 }
-
 
 function criarBasesFontes($conn, $schema) {
 
@@ -421,7 +415,6 @@ function criarBasesFontes($conn, $schema) {
     ]);
 }
 
-
 // função que atualiza a base e as fontes
 function atualizarBaseFontes($conn, $schema) {
 
@@ -451,6 +444,9 @@ function atualizarBaseFontes($conn, $schema) {
 
     // inicia transação
     pg_query($conn, "BEGIN");
+
+    // indica se alguma fonte foi adicionada ou removida
+    $fontes_alteradas = false;
 
     // salva a consulta a ser feita
     $sql = "
@@ -483,9 +479,6 @@ function atualizarBaseFontes($conn, $schema) {
     if ($fontes_atuais === false) {
         $fontes_atuais = [];
     }
-
-    // indica se alguma fonte foi adicionada ou removida
-    $fontes_alteradas = false;
 
     // salva o insert
     $sql_fonte = "
@@ -635,11 +628,11 @@ function atualizarBaseFontes($conn, $schema) {
         }
     }
 
-    // se houve adição ou remoção, limpa a última atualização de todas as fontes
+    // se houve adição ou remoção, limpa a última atualização da base
     if ($fontes_alteradas) {
 
         $sql_atualizacao = "
-            UPDATE $schema.fontes
+            UPDATE $schema.bases
             SET ultima_atualizacao = NULL
             WHERE id_base = $1
         ";
@@ -654,7 +647,7 @@ function atualizarBaseFontes($conn, $schema) {
             pg_query($conn, "ROLLBACK");
 
             echo json_encode([
-                "erro" => "Erro ao atualizar a última atualização das fontes.",
+                "erro" => "Erro ao atualizar a última atualização da base.",
                 "detalhes" => pg_last_error($conn)
             ]);
 
