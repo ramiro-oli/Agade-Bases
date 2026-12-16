@@ -730,6 +730,91 @@ function adicionarFuncaoBase(
 
 
 /**
+ * Remove somente a associação entre uma função e uma base.
+ *
+ * A função permanece cadastrada na tabela funcoes.
+ */
+function removerFuncaoBase(
+    $conn,
+    $id_base,
+    $id_funcao,
+    $schema_dicionario
+) {
+
+    try {
+
+        // 1. Validar o ID da base
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+
+        // 2. Validar o ID da função
+        if (
+            filter_var($id_funcao, FILTER_VALIDATE_INT) === false ||
+            (int) $id_funcao <= 0
+        ) {
+            throw new Exception('O ID da função é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+        $id_funcao = (int) $id_funcao;
+
+
+        // 3. Remover somente o vínculo da função com a base
+        $sql = "
+            DELETE FROM {$schema_dicionario}.funcoes_bases
+            WHERE id_funcao = $1
+              AND id_base = $2
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_funcao, $id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao remover a associação da função: ' .
+                pg_last_error($conn)
+            );
+        }
+
+
+        // 4. Verificar se algum vínculo foi removido
+        if (pg_affected_rows($resultado) === 0) {
+            throw new Exception(
+                'Essa função não está associada à base informada.'
+            );
+        }
+
+
+        // 5. Retornar sucesso
+        echo json_encode([
+            'sucesso' => true,
+            'mensagem' => 'Função removida da base com sucesso.'
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+/**
  * Atualiza a tabela e todas as suas colunas
  * utilizando uma única transação.
  */
@@ -1031,6 +1116,18 @@ switch ($acao) {
     case 'adicionarFuncaoBase':
 
         adicionarFuncaoBase(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $_POST['id_funcao'] ?? null,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    case 'removerFuncaoBase':
+
+        removerFuncaoBase(
             $conn,
             $_POST['id_base'] ?? null,
             $_POST['id_funcao'] ?? null,

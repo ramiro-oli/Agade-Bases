@@ -198,8 +198,40 @@ function carregarFuncoes() {
                 });
 
 
+                // Cabeçalho com nome e botão Remover
+                const cabecalho = $("<div>").css({
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "15px"
+                });
+
+
                 // Nome da função como título
-                const titulo = $("<h3>").text(funcao.nome);
+                const titulo = $("<h3>")
+                    .text(funcao.nome)
+                    .css({
+                        margin: "0"
+                    });
+
+
+                // Botão para remover o vínculo da função com a base
+                const botaoRemover = $("<button>")
+                    .attr("type", "button")
+                    .addClass("btn")
+                    .text("Remover")
+                    .on("click", function() {
+
+                        removerFuncao(funcao.id_funcao, funcao.nome);
+
+                    });
+
+
+                // Adiciona o nome e o botão ao cabeçalho
+                cabecalho.append(
+                    titulo,
+                    botaoRemover
+                );
 
 
                 // Descrição da função
@@ -208,7 +240,7 @@ function carregarFuncoes() {
 
                 // Adiciona os elementos ao grupo
                 grupo.append(
-                    titulo,
+                    cabecalho,
                     descricao
                 );
 
@@ -347,6 +379,63 @@ function adicionarFuncao(id_funcao) {
         );
 
         carregarFuncoesDisponiveis();
+
+    });
+
+}
+
+
+// Remove somente o vínculo entre a função e a base
+function removerFuncao(id_funcao, nome_funcao) {
+
+    // Solicita confirmação antes de remover
+    const confirmar = confirm(
+        "Deseja realmente remover a função '" +
+        nome_funcao +
+        "' desta base?\n\nA função continuará cadastrada no banco de dados."
+    );
+
+    if (!confirmar) {
+        return;
+    }
+
+
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "removerFuncaoBase",
+            id_base: id_base,
+            id_funcao: id_funcao
+        },
+
+        function(resposta) {
+
+            if (!resposta.sucesso) {
+
+                alert(resposta.mensagem);
+
+                return;
+
+            }
+
+            alert(resposta.mensagem);
+
+            // Atualiza a lista de funções associadas
+            carregarFuncoes();
+
+            // A função removida volta a aparecer nas disponíveis
+            carregarFuncoesDisponiveis();
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao remover a função da base."
+        );
 
     });
 
