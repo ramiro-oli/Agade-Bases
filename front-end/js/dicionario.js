@@ -234,6 +234,125 @@ function carregarFuncoes() {
 }
 
 
+// Busca as funções que ainda não estão associadas à base
+function carregarFuncoesDisponiveis() {
+
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "buscarFuncoesDisponiveis",
+            id_base: id_base
+        },
+
+        function(resposta) {
+
+            if (!resposta.sucesso) {
+                alert(resposta.mensagem);
+                return;
+            }
+
+            const select = $("#funcoes-disponiveis");
+
+            select.empty();
+
+            // Opção inicial
+            select.append(
+                $("<option>")
+                    .val("")
+                    .text("Selecione uma função")
+            );
+
+
+            // Verifica se existem funções disponíveis
+            if (resposta.funcoes.length === 0) {
+
+                select.append(
+                    $("<option>")
+                        .val("")
+                        .text("Nenhuma outra função disponível")
+                        .prop("disabled", true)
+                );
+
+                return;
+
+            }
+
+
+            // Adiciona as funções disponíveis ao dropdown
+            resposta.funcoes.forEach(function(funcao) {
+
+                const opcao = $("<option>")
+                    .val(funcao.id_funcao)
+                    .text(funcao.nome);
+
+                select.append(opcao);
+
+            });
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao carregar as funções disponíveis."
+        );
+
+    });
+
+}
+
+
+// Associa uma função selecionada à base
+function adicionarFuncao(id_funcao) {
+
+    $.post(
+        "../../back-end/php/dicionario.php",
+        {
+            acao: "adicionarFuncaoBase",
+            id_base: id_base,
+            id_funcao: id_funcao
+        },
+
+        function(resposta) {
+
+            if (!resposta.sucesso) {
+
+                alert(resposta.mensagem);
+
+                // Atualiza o dropdown para refletir a situação atual
+                carregarFuncoesDisponiveis();
+
+                return;
+
+            }
+
+            // Atualiza a lista de funções associadas
+            carregarFuncoes();
+
+            // Atualiza o dropdown, removendo a função recém-associada
+            carregarFuncoesDisponiveis();
+
+        },
+
+        "json"
+
+    ).fail(function(xhr) {
+
+        alert(
+            xhr.responseJSON?.mensagem ||
+            "Erro ao associar a função à base."
+        );
+
+        carregarFuncoesDisponiveis();
+
+    });
+
+}
+
+
 // Atualiza a tabela e todas as colunas em uma única transação
 function atualizarDicionario() {
 
@@ -324,6 +443,26 @@ $(document).ready(function() {
     carregarTabela();
     carregarColunas();
     carregarFuncoes();
+    carregarFuncoesDisponiveis();
+
+
+    // Detecta a seleção de uma função no dropdown
+    $("#funcoes-disponiveis").on("change", function() {
+
+        const id_funcao = $(this).val();
+
+        // Ignora a opção inicial
+        if (!id_funcao) {
+            return;
+        }
+
+        // Volta o dropdown para a opção inicial
+        $(this).val("");
+
+        // Associa a função selecionada à base
+        adicionarFuncao(id_funcao);
+
+    });
 
 
     // Intercepta o envio do formulário

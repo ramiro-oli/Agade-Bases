@@ -489,6 +489,247 @@ function buscarFuncoes(
 
 
 /**
+ * Busca as funções que ainda não estão associadas à base.
+ */
+function buscarFuncoesDisponiveis(
+    $conn,
+    $id_base,
+    $schema_dicionario
+) {
+
+    try {
+
+        // 1. Validar o ID da base
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+
+
+        // 2. Buscar funções ainda não vinculadas à base
+        $sql = "
+            SELECT
+                f.id_funcao,
+                f.nome,
+                f.descricao
+            FROM {$schema_dicionario}.funcoes f
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM {$schema_dicionario}.funcoes_bases fb
+                WHERE fb.id_funcao = f.id_funcao
+                  AND fb.id_base = $1
+            )
+            ORDER BY f.nome
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao buscar as funções disponíveis: ' .
+                pg_last_error($conn)
+            );
+        }
+
+
+        // 3. Organizar os resultados
+        $funcoes = pg_fetch_all($resultado);
+
+        if ($funcoes === false) {
+            $funcoes = [];
+        }
+
+
+        // 4. Retornar os dados
+        echo json_encode([
+            'sucesso' => true,
+            'funcoes' => $funcoes
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+/**
+ * Associa uma função existente a uma base.
+ */
+function adicionarFuncaoBase(
+    $conn,
+    $id_base,
+    $id_funcao,
+    $schema_dicionario
+) {
+
+    try {
+
+        // 1. Validar o ID da base
+        if (
+            filter_var($id_base, FILTER_VALIDATE_INT) === false ||
+            (int) $id_base <= 0
+        ) {
+            throw new Exception('O ID da base é inválido.');
+        }
+
+
+        // 2. Validar o ID da função
+        if (
+            filter_var($id_funcao, FILTER_VALIDATE_INT) === false ||
+            (int) $id_funcao <= 0
+        ) {
+            throw new Exception('O ID da função é inválido.');
+        }
+
+        $id_base = (int) $id_base;
+        $id_funcao = (int) $id_funcao;
+
+
+        // 3. Verificar se a função existe
+        $sql = "
+            SELECT id_funcao
+            FROM {$schema_dicionario}.funcoes
+            WHERE id_funcao = $1
+            LIMIT 1
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_funcao]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao verificar a função: ' .
+                pg_last_error($conn)
+            );
+        }
+
+        if (!pg_fetch_assoc($resultado)) {
+            throw new Exception(
+                'A função selecionada não foi encontrada.'
+            );
+        }
+
+
+        // 4. Verificar se a função já está associada à base
+        $sql = "
+            SELECT 1
+            FROM {$schema_dicionario}.funcoes_bases
+            WHERE id_funcao = $1
+              AND id_base = $2
+            LIMIT 1
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_funcao, $id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao verificar a associação da função: ' .
+                pg_last_error($conn)
+            );
+        }
+
+        if (pg_fetch_assoc($resultado)) {
+            throw new Exception(
+                'Essa função já está associada à base.'
+            );
+        }
+
+
+        // 5. Criar a associação
+        $sql = "
+            INSERT INTO {$schema_dicionario}.funcoes_bases
+                (id_funcao, id_base)
+            VALUES
+                ($1, $2)
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_funcao, $id_base]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Erro ao associar a função à base: ' .
+                pg_last_error($conn)
+            );
+        }
+
+
+        // 6. Buscar os dados da função adicionada
+        $sql = "
+            SELECT
+                id_funcao,
+                nome,
+                descricao
+            FROM {$schema_dicionario}.funcoes
+            WHERE id_funcao = $1
+        ";
+
+        $resultado = pg_query_params(
+            $conn,
+            $sql,
+            [$id_funcao]
+        );
+
+        if (!$resultado) {
+            throw new Exception(
+                'Não foi possível recuperar os dados da função: ' .
+                pg_last_error($conn)
+            );
+        }
+
+        $funcao = pg_fetch_assoc($resultado);
+
+
+        // 7. Retornar sucesso
+        echo json_encode([
+            'sucesso' => true,
+            'mensagem' => 'Função associada à base com sucesso.',
+            'funcao' => $funcao
+        ], JSON_UNESCAPED_UNICODE);
+
+
+    } catch (Throwable $e) {
+
+        http_response_code(400);
+
+        echo json_encode([
+            'sucesso' => false,
+            'mensagem' => $e->getMessage()
+        ], JSON_UNESCAPED_UNICODE);
+
+    }
+
+}
+
+
+/**
  * Atualiza a tabela e todas as suas colunas
  * utilizando uma única transação.
  */
@@ -770,6 +1011,29 @@ switch ($acao) {
         buscarFuncoes(
             $conn,
             $_POST['id_base'] ?? null,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    case 'buscarFuncoesDisponiveis':
+
+        buscarFuncoesDisponiveis(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $schema_dicionario
+        );
+
+        break;
+
+
+    case 'adicionarFuncaoBase':
+
+        adicionarFuncaoBase(
+            $conn,
+            $_POST['id_base'] ?? null,
+            $_POST['id_funcao'] ?? null,
             $schema_dicionario
         );
 
